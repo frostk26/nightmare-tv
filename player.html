@@ -8,18 +8,23 @@
   #player { position: absolute; inset: 0; width: 100%; height: 100%; }
   #idle {
     position: absolute; inset: 0; display: none; flex-direction: column; align-items: center; justify-content: center;
-    background: radial-gradient(circle at center, #2a0d3d 0%, #07030b 70%); color: #fff;
+    background: radial-gradient(circle at center, #3d0a0a 0%, #0b0303 70%); color: #fff;
   }
-  #idle .logo { font-size: 90px; font-weight: 800; letter-spacing: 6px; color: #b14dff; text-shadow: 0 0 30px #7a1fd1; }
+  #idle .logo { font-size: 90px; font-weight: 800; letter-spacing: 6px; color: #e53935; text-shadow: 0 0 30px #b71c1c; }
+  #media { position: absolute; inset: 0; width: 100%; height: 100%; background: #000; object-fit: contain; display: none; }
+  #idle .note { font-size: 120px; margin-bottom: 10px; animation: pulse 1.6s ease-in-out infinite; }
+  @keyframes pulse { 0%,100% { transform: scale(1); opacity: .8; } 50% { transform: scale(1.12); opacity: 1; } }
   #idle .sub  { font-size: 34px; color: #bbb; margin-top: 20px; text-align: center; padding: 0 60px; }
 </style>
 </head>
 <body>
 <div id="player"></div>
+<video id="media" playsinline preload="auto"></video>
 <div id="idle"><div class="logo">NIGHTMARE TV</div><div class="sub">En attente d'une vidéo…</div></div>
 <script>
   const params = new URLSearchParams(location.search);
   const startId = params.get('v');
+  const fileName = params.get('f');
   const startAt = parseInt(params.get('t') || '0', 10);
   const loop = params.get('loop') === '1';
 
@@ -28,7 +33,11 @@
   let target = startAt;          // position voulue (secondes)
   let targetAt = Date.now();     // moment où cette position était vraie
 
-  if (!startId) {
+  const media = document.getElementById('media');
+
+  if (fileName) {
+    setupFile();
+  } else if (!startId) {
     document.getElementById('idle').style.display = 'flex';
   } else {
     const tag = document.createElement('script');
@@ -117,17 +126,65 @@
     }
   }
 
+  // ---------- Fichiers perso (mp3 / mp4) ----------
+  function setupFile() {
+    const isAudio = /\.(mp3|ogg|wav|m4a|aac|flac)$/i.test(fileName);
+    media.src = 'media/' + encodeURIComponent(fileName);
+    media.loop = loop;
+    media.currentTime = startAt;
+    if (isAudio) {
+      const idle = document.getElementById('idle');
+      idle.querySelector('.logo').insertAdjacentHTML('beforebegin', '<div class="note">🎵</div>');
+      idle.querySelector('.sub').textContent = fileName.replace(/\.[^.]+$/, '');
+      idle.style.display = 'flex';
+    } else {
+      media.style.display = 'block';
+    }
+    media.addEventListener('loadedmetadata', () => { ready = true; fApply(true); });
+    media.addEventListener('error', () => {
+      const idle = document.getElementById('idle');
+      media.style.display = 'none';
+      idle.querySelector('.sub').innerHTML = '❌ Impossible de lire ce fichier.<br><br>Format non supporté ou fichier introuvable.';
+      idle.style.display = 'flex';
+    });
+  }
+
+  function fSound() {
+    media.volume = Math.max(0, Math.min(1, volume / 100));
+    media.muted = volume <= 0;
+  }
+
+  function fApply(force) {
+    if (!ready) return;
+    const dur = isFinite(media.duration) ? media.duration : 0;
+    let pos = expectedPos();
+    if (loop && dur > 0) pos = pos % dur;
+    if (!loop && dur > 0 && pos >= dur) { if (!media.paused) media.pause(); return; }
+    if (force || Math.abs(media.currentTime - pos) > (wantPaused ? 1 : 3)) media.currentTime = pos;
+    fSound();
+    if (wantPaused) {
+      if (!media.paused) media.pause();
+    } else if (media.paused) {
+      media.play().catch(() => {
+        // Son bloqué : on lance en muet puis on retente le son
+        media.muted = true;
+        media.play().catch(() => {});
+        setTimeout(fSound, 1500);
+      });
+    }
+  }
+
   function handle(msg) {
     if (msg.action === 'volume') {
       volume = msg.volume;
-      applySound();
+      fileName ? fSound() : applySound();
     } else if (msg.action === 'sync') {
       volume = msg.volume;
       const changedPause = wantPaused !== !!msg.paused;
       wantPaused = !!msg.paused;
       target = msg.start;
       targetAt = Date.now();
-      applyState(changedPause);
+      fileName ? fApply(changedPause) : applyState(changedPause);
     }
   }
 
