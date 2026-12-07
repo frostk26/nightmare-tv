@@ -1,0 +1,113 @@
+<!DOCTYPE html>
+<html>
+<head>
+<meta charset="utf-8">
+<meta name="referrer" content="strict-origin-when-cross-origin">
+<style>
+  html, body { margin: 0; padding: 0; width: 100%; height: 100%; background: #000; overflow: hidden; font-family: Arial, sans-serif; }
+  #player { position: absolute; inset: 0; width: 100%; height: 100%; }
+  #idle {
+    position: absolute; inset: 0; display: none; flex-direction: column; align-items: center; justify-content: center;
+    background: radial-gradient(circle at center, #2a0d3d 0%, #07030b 70%); color: #fff;
+  }
+  #idle .logo { font-size: 90px; font-weight: 800; letter-spacing: 6px; color: #b14dff; text-shadow: 0 0 30px #7a1fd1; }
+  #idle .sub  { font-size: 34px; color: #bbb; margin-top: 20px; text-align: center; padding: 0 60px; }
+</style>
+</head>
+<body>
+<div id="player"></div>
+<div id="idle"><div class="logo">NIGHTMARE TV</div><div class="sub">En attente d'une vidéo…</div></div>
+<script>
+  const params = new URLSearchParams(location.search);
+  const startId = params.get('v');
+  let startAt = parseInt(params.get('t') || '0', 10);
+  const loop = params.get('loop') === '1';
+
+  let player = null, ready = false, currentId = startId, volume = 0;
+
+  if (!startId) {
+    document.getElementById('idle').style.display = 'flex';
+  } else {
+    const tag = document.createElement('script');
+    tag.src = 'https://www.youtube.com/iframe_api';
+    document.head.appendChild(tag);
+  }
+
+  window.onYouTubeIframeAPIReady = function () {
+    player = new YT.Player('player', {
+      width: '100%', height: '100%',
+      videoId: startId,
+      playerVars: {
+        autoplay: 1, start: startAt, controls: 0, rel: 0, modestbranding: 1, iv_load_policy: 3,
+        disablekb: 1, fs: 0, playsinline: 1,
+        origin: location.origin, widget_referrer: location.href
+      },
+      events: {
+        onReady: (e) => { ready = true; e.target.playVideo(); applySound(); },
+        onStateChange: onState,
+        onError: onError
+      }
+    });
+  };
+
+  function onError(e) {
+    const msgs = {
+      2:   'Lien de vidéo invalide.',
+      5:   'Cette vidéo ne peut pas être lue ici.',
+      100: 'Vidéo introuvable, supprimée ou privée.',
+      101: 'L\'auteur de cette vidéo interdit sa lecture hors de YouTube.',
+      150: 'L\'auteur de cette vidéo interdit sa lecture hors de YouTube.',
+      153: 'YouTube refuse le lecteur (erreur 153).'
+    };
+    document.getElementById('player').style.display = 'none';
+    const idle = document.getElementById('idle');
+    idle.querySelector('.sub').innerHTML = '❌ ' + (msgs[e.data] || ('Erreur YouTube ' + e.data)) + '<br><br>Essayez une autre vidéo.';
+    idle.style.display = 'flex';
+  }
+
+  function applySound() {
+    if (!ready) return;
+    if (volume > 0) { player.unMute(); player.setVolume(volume); } else { player.mute(); }
+  }
+
+  function onState(e) {
+    const S = YT.PlayerState;
+    if (e.data === S.PLAYING) {
+      applySound();
+    } else if (e.data === S.ENDED) {
+      if (loop) { player.seekTo(0); player.playVideo(); }
+    } else if (e.data === S.PAUSED || e.data === S.CUED || e.data === S.UNSTARTED) {
+      // Lecture bloquée (son interdit) : on relance en muet, le son est réessayé ensuite
+      player.mute();
+      player.playVideo();
+      setTimeout(applySound, 1500);
+    }
+  }
+
+  function handle(msg) {
+    if (msg.action === 'volume') {
+      volume = msg.volume;
+      applySound();
+    } else if (msg.action === 'sync') {
+      volume = msg.volume;
+      if (!ready) return;
+      const st = player.getPlayerState();
+      if (st !== YT.PlayerState.PLAYING && st !== YT.PlayerState.BUFFERING && !(st === YT.PlayerState.ENDED && !loop)) {
+        player.playVideo();
+      }
+      const dur = player.getDuration() || 0;
+      if (!loop && dur > 0 && Math.abs(player.getCurrentTime() - msg.start) > 6 && msg.start < dur) {
+        player.seekTo(msg.start, true);
+      }
+      applySound();
+    }
+  }
+
+  window.addEventListener('message', (e) => {
+    let msg = e.data;
+    if (typeof msg === 'string') { try { msg = JSON.parse(msg); } catch { return; } }
+    if (msg && msg.action) handle(msg);
+  });
+</script>
+</body>
+</html>
